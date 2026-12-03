@@ -23,6 +23,43 @@ Group1-IMPC-Project/
 ├── output/                  # cleaned outputs and logs
 └── README.md
 ```
+## Data Cleaning (R)
+
+The `DCDM.qmd` file contains the R data cleaning pipeline, which prepares the raw IMPC experimental analysis data for loading into the MySQL database.
+
+The pipeline processes 27,117 individual CSV files, each containing one experimental analysis stored as field-value pairs. The files are combined into a single structured dataset and validated against the IMPC Standard Operating Procedure (SOP).
+
+The main cleaning steps include:
+
+- Importing and combining the individual raw CSV files into one dataset.
+- Standardising variable names and converting inconsistent representations of missing values into proper `NA` values.
+- Checking gene accession IDs, gene symbols, allele symbols, parameter IDs, p-values and other variables against the IMPC SOP.
+- Correcting values where the available evidence supports a reliable correction.
+- Identifying duplicate records and handling unresolved values without guessing missing information.
+- Recording all changes in a cleaning log and retaining unresolved values separately.
+- Performing final validation checks against the SOP.
+
+The parameter, procedure, disease and Gene Ontology (GO) reference files are not cleaned in R. They are loaded into staging tables in the database, where SQL scripts perform the required preparation.
+
+### Running the cleaning pipeline
+
+The raw analysis files must be downloaded separately because of their size and placed in `data/raw/group1_data/`. The reference files should be placed in `data/reference/`.
+
+Open `DCDM.qmd` in RStudio and render the document to execute the cleaning pipeline.
+
+The pipeline generates the following files in `output/`:
+
+| File | Purpose |
+|------|---------|
+| `impc_analysis_clean.csv` | Cleaned experimental analysis data, ready for database loading. |
+| `unresolved_values.csv` | Values that remain unresolved after manual review; loaded into the database. |
+| `unresolved_values_before_review.csv` | Unresolved values before manual review. |
+| `manual_corrections.csv` | Corrections accepted during manual review, with supporting evidence. |
+| `cleaning_log.csv` | Records every change, including original value, corrected value and cleaning rule. |
+| `qc_report.txt` | Quality-control messages and validation results from the pipeline. |
+
+The cleaned analysis data and unresolved values are subsequently used by the SQL scripts to populate the MySQL database.
+
 ## Data
 
 The raw IMPC analysis files are not included in this repository due to their
@@ -98,3 +135,75 @@ Run the scripts in order (01 to 11):
 The five views (`v_analysis_full`, `v_analysis_group`, `v_gene_disease`,
 `v_gene_go`, `v_lacz`) are included in the dump; if any are missing, run
 `11_collaborator_views_and_queries.sql`.
+
+## R Shiny Dashboard
+
+The `rshiny/` folder contains the IMPC Phenotype Explorer, an interactive dashboard developed using R Shiny to explore and visualise phenotype analysis results from the database.
+
+The dashboard supports three main analytical tasks:
+
+| Dashboard tab | Purpose |
+|---------------|---------|
+| Gene knockout | Explore phenotype results for a selected gene and allele, with filtering by parameter group. |
+| Phenotype comparison | Compare phenotype results across different genes for a selected phenotype parameter. |
+| Gene clustering | Explore similarities between genes using phenotype scores, a heatmap and hierarchical clustering. |
+
+The application includes five collaborator-selected genes: `Clcnka`, `Septin6`, `Arhgap23`, `Rfx6` and `Prdm14`. Users can also explore the wider collection of available genes.
+
+### Main features
+
+- Interactive gene and allele selection.
+- Filtering by the six parameter groups.
+- Visualisation of phenotype scores using horizontal bar charts and dot plots.
+- Identification of statistically significant results using a p-value threshold of 0.05.
+- Comparison of phenotype associations across genes.
+- Hierarchical clustering using Euclidean distance and complete linkage.
+- Heatmap visualisation of gene-by-phenotype score patterns.
+- Handling and display of missing phenotype values.
+
+P-values are transformed using the negative base-10 logarithm (-log10(p)) to make phenotype results easier to compare visually. Missing and zero p-values are excluded from the gene and phenotype plots.
+
+### Data loading
+
+The dashboard loads a prepared local RDS dataset (`data/impc_data.rds`) using `readRDS()`. This dataset contains the analysis data, parameter-group information, collaborator-selected genes, available gene information and prepared clustering matrices.
+
+This allows the dashboard to operate without requiring a live database connection each time it runs.
+
+### Running the application
+
+The application requires R and the following packages:
+
+- `shiny`
+- `dplyr`
+- `ggplot2`
+- `tidyr`
+- `pheatmap`
+
+Install the required packages:
+
+```r
+install.packages(c(
+  "shiny",
+  "dplyr",
+  "ggplot2",
+  "tidyr",
+  "pheatmap"
+))
+```
+
+Open the `rshiny/` project directory in RStudio, ensuring that the required R scripts and `data/impc_data.rds` file are available.
+
+Run the application using:
+
+```r
+shiny::runApp()
+```
+
+### R Shiny project structure
+
+| File or directory | Purpose |
+|-------------------|---------|
+| `app.R` | Contains the Shiny user interface, server logic and dashboard functionality. |
+| `R/data.R` | Defines the function used to load the prepared RDS dataset. |
+| `R/plots.R` | Contains plotting functions for gene analysis, phenotype comparison and gene clustering. |
+| `data/impc_data.rds` | Prepared dataset used by the dashboard. |
