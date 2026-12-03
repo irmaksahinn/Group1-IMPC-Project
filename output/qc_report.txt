@@ -1,0 +1,57 @@
+Raw analysis files read: 27117
+Distinct raw field names: 24
+Expected SOP fields after expanding lacz_*: 20
+Unexpected field names after renaming: none
+Files with an identical field/value signature: 28
+Files with missing variables: 2
+Literal "NA" strings in the raw values: 4345
+Missing cells before/after standardising NA and empty strings: 2 / 4347
+analysis_id recovered from file name: 1
+analysis_id not matching file name: 0
+gene_accession_id failing MGI:\d+ format: 0; missing: 0
+Non-missing gene_symbol values failing the format rule before cleaning: 1401
+gene_symbol values corrected: 1566; missing filled from accession: 264; unresolved values: 2 (2 accessions)
+allele_symbol failing SOP before cleaning: 5784
+allele_symbol values corrected: 5468; unresolved: 31; missing in raw data: 285
+strain_name: 0 values outside SOP list (incl. NA); 0 corrected; 0 could not be matched; 0 missing after cleaning
+mouse_life_stage: 3107 values outside SOP list (incl. NA); 2845 corrected; 0 could not be matched; 262 missing after cleaning
+lacZ values corrected across 11 tissues: 33790; missing after cleaning: 2972
+parameter_id missing in raw data: 236
+parameter_id corrected: 4039; unresolved: 69; missing after cleaning: 305
+pvalue not numeric: 0; missing: 327; > 1: 2; < 0: 0; exactly 0: 210
+Exact duplicate analyses removed: 54
+Copies that differ only by a missing value (merged): 8; copies with real conflicts: 0
+Unresolved values before manual review (unresolved_values_before_review.csv): 104
+Analyses with a correctly spelt M-G-P_ parameter ID: 1341
+Parameter IDs passing the SOP rule: 69 of 69; rejected by the same-name consistency check: 0
+Manual corrections applied: 74
+Values still unresolved: 30
+
+Final SOP checks (failures):
+# A tibble: 11 × 2
+   check                            failures
+   <chr>                               <int>
+ 1 analysis_id = an + 10 digits            0
+ 2 gene_accession_id length 9-11           0
+ 3 gene_symbol length 1-13                 0
+ 4 allele prefix = gene_symbol             0
+ 5 allele superscript in IMPC shape        0
+ 6 strain in SOP list                      0
+ 7 life stage in SOP list                  0
+ 8 parameter_id length 15-20               0
+ 9 parameter_name length 2-200             0
+10 pvalue in [0,1]                         0
+11 lacZ in SOP list                        0
+Remaining missing values per column:
+       allele_symbol         parameter_id               pvalue 
+                 313                  236                  328 
+    mouse_life_stage           lacz_blood           lacz_brain 
+                 261                  237                  262 
+          lacz_colon             lacz_eye           lacz_heart 
+                 265                  273                  270 
+         lacz_kidney           lacz_liver            lacz_lung 
+                 259                  293                  288 
+lacz_skeletal_muscle            lacz_skin lacz_vascular_system 
+                 280                  259                  278 
+Clean analyses written: 27055
+Total values changed (see cleaning_log.csv): 48048

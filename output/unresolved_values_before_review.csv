@@ -1,0 +1,105 @@
+analysis_id,field,raw_value,reason
+an1009831642,allele_symbol,tm1a(EUCOMM)Wtsi>,angle brackets missing or damaged
+an1025655307,allele_symbol,Itga8<tm1b(KOMP)Wt$si>,no valid spelling of this allele for this gene in the data
+an1088383364,allele_symbol,C1RL<TM1B(EUCOMM)HMGU>,no valid spelling of this allele for this gene in the data
+an1153421647,allele_symbol,Mlc1<tm1.1($KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an1376188432,allele_symbol,Loxl4<tm1.1(K&OMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an1610743760,allele_symbol,Emc10<tm1b(EUCOMM@)Wtsi>,no valid spelling of this allele for this gene in the data
+an2236901684,allele_symbol,Kat5<t$m1.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an2400745157,allele_symbol,Emc10<t#m1b(EUCOMM)Wtsi>,no valid spelling of this allele for this gene in the data
+an2412585242,allele_symbol,Capn8<tm1.1(#KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an2848432878,allele_symbol,CERS1<TM1B(EUCOMM)HMGU>,"gene symbol unresolved, so the prefix can't be checked"
+an3031720750,allele_symbol,Spata31d1c<tm2%b(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an3445159767,allele_symbol,Dmac2l<t+m1b(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an4049769799,allele_symbol,Mlc1<-tm1.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an4468091611,allele_symbol,Dmac2l<+tm1b(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an4631997517,allele_symbol,Tmtc4<tm1$.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an4684638969,allele_symbol,Dapk1<tm1b+(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an4846057252,allele_symbol,Tbc1d10a<tm2a(EUCOMM)Wtsi>,"gene symbol unresolved, so the prefix can't be checked"
+an5045055300,allele_symbol,#Clstn3<tm1b(E$UCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an5228474898,allele_symbol,Msantd1<tm1.1(.KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an5972492681,allele_symbol,C1rl<tm1b(EUCOMM!)Hmgu+>,no valid spelling of this allele for this gene in the data
+an6002013012,allele_symbol,Pik3r2<tm1e_(KOMP)Wtsi>,no valid spelling of this allele for this gene in the data
+an6334112062,allele_symbol,^Tmtc4<tm1.1(KOMP^)Vlcg>,no valid spelling of this allele for this gene in the data
+an6448452857,allele_symbol,Arl5c<tm1).1(KOM*P)Vlcg>,no valid spelling of this allele for this gene in the data
+an7044395858,allele_symbol,Dcaf15<tm1a)(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an7281152107,allele_symbol,(Prdm15<tm1b(EUCOMM)W@tsi>,no valid spelling of this allele for this gene in the data
+an7289213917,allele_symbol,Arl5c<tm1.1-(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an7401145974,allele_symbol,Mslnl<tm1b(EUCOMM)W)tsi>,no valid spelling of this allele for this gene in the data
+an8208144715,allele_symbol,Dapk1<tm1b(EUCO.MM)Hmgu>,no valid spelling of this allele for this gene in the data
+an9435714481,allele_symbol,Tmtc4<tm1.1(KOMP)Vlcg!>,no valid spelling of this allele for this gene in the data
+an9477613820,allele_symbol,Siva1<tm1b(EUCOMM)Hm#gu>,no valid spelling of this allele for this gene in the data
+an9484828543,allele_symbol,Castor1<tm1%.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an2848432878,gene_symbol,CERS1,no spelling for this accession meets the SOP format
+an4846057252,gene_symbol,T&bc1d10a,no spelling for this accession meets the SOP format
+an1453532391,parameter_id,IMPC_IMM_06@1_001,no valid spelling of this ID for this parameter name in the data
+an1512525531,parameter_id,JAXLA_EY-E_011_001,no valid spelling of this ID for this parameter name in the data
+an1640872509,parameter_id,HRWLLA_CBC_010_&001,no valid spelling of this ID for this parameter name in the data
+an1674512614,parameter_id,JA.XLA_EY)E_006_001,no valid spelling of this ID for this parameter name in the data
+an1737242033,parameter_id,IMPC_#IMM_055_001,no valid spelling of this ID for this parameter name in the data
+an1784907251,parameter_id,HRWL)LA_PAT_011_002,no valid spelling of this ID for this parameter name in the data
+an1876536938,parameter_id,JAXLA_CSD_&041_002,no valid spelling of this ID for this parameter name in the data
+an2020123411,parameter_id,HRWLIP_CS_D_009_001,no valid spelling of this ID for this parameter name in the data
+an2175133090,parameter_id,ESLIM_0)15_001_008,no valid spelling of this ID for this parameter name in the data
+an2227015068,parameter_id,ESLIM_014_)001_009,no valid spelling of this ID for this parameter name in the data
+an2304458540,parameter_id,ESLIM_012_001-_001,no valid spelling of this ID for this parameter name in the data
+an2308359780,parameter_id,HMGULA_OW)T_002_001,no valid spelling of this ID for this parameter name in the data
+an2317557981,parameter_id,HRWLLA_ECH_00$8_001,no valid spelling of this ID for this parameter name in the data
+an2342380454,parameter_id,IMPC_ALZ__074_001,no valid spelling of this ID for this parameter name in the data
+an2375397914,parameter_id,%IMPC_IMM_060_001,no valid spelling of this ID for this parameter name in the data
+an2392120793,parameter_id,IMPC_CBC_02#9_001,no valid spelling of this ID for this parameter name in the data
+an2667886508,parameter_id,MGP_ALZ(_119_001,no valid spelling of this ID for this parameter name in the data
+an3064532966,parameter_id,IMPC_(EYE_088_001,no valid spelling of this ID for this parameter name in the data
+an3101040072,parameter_id,JAXL-A_EYE_011_001,no valid spelling of this ID for this parameter name in the data
+an3195918527,parameter_id,IMPC_IMM_053_0$01,no valid spelling of this ID for this parameter name in the data
+an3345854584,parameter_id,JAXLA_CSD_!007_001,no valid spelling of this ID for this parameter name in the data
+an3425478230,parameter_id,IMP(C_IMM_061_001,no valid spelling of this ID for this parameter name in the data
+an3459894160,parameter_id,JAXLA_HEM_002_00&1,no valid spelling of this ID for this parameter name in the data
+an3461546694,parameter_id,HRWL^LA_HEM_006_001,no valid spelling of this ID for this parameter name in the data
+an3901618221,parameter_id,H*RWLLA_OFD_007_001,no valid spelling of this ID for this parameter name in the data
+an4059782407,parameter_id,H(RWLLA_PAT_003_002,no valid spelling of this ID for this parameter name in the data
+an4319941519,parameter_id,ESLIM_007_001_01#3,no valid spelling of this ID for this parameter name in the data
+an4327397641,parameter_id,ESLIM_013_00.1_009,no valid spelling of this ID for this parameter name in the data
+an4533929881,parameter_id,IMPC_GE)O_042_002,no valid spelling of this ID for this parameter name in the data
+an4630743043,parameter_id,hrwlla_csd_025_001,no valid spelling of this ID for this parameter name in the data
+an4669361061,parameter_id,IMPC_OWT_(023_001,no valid spelling of this ID for this parameter name in the data
+an4971649482,parameter_id,ESLIM_001_001%_165,no valid spelling of this ID for this parameter name in the data
+an5266470921,parameter_id,IMPC_CBC_029#_001,no valid spelling of this ID for this parameter name in the data
+an5317808919,parameter_id,JAXLA_E(YE_092_001,no valid spelling of this ID for this parameter name in the data
+an5446778941,parameter_id,I(MPC_IM$M_074_001,no valid spelling of this ID for this parameter name in the data
+an5502161192,parameter_id,%M-G-P_007_001_013,no valid spelling of this ID for this parameter name in the data
+an6129539189,parameter_id,TCP_CHL_054_00#1,no valid spelling of this ID for this parameter name in the data
+an6150162442,parameter_id,ICSLA!_FEA_020_001,no valid spelling of this ID for this parameter name in the data
+an6301808698,parameter_id,HRWLI*P_CSD_038_001,no valid spelling of this ID for this parameter name in the data
+an6419670299,parameter_id,H&RWLLA_FEA_107_001,no valid spelling of this ID for this parameter name in the data
+an6446548433,parameter_id,IMPC_IMM_055-_001,no valid spelling of this ID for this parameter name in the data
+an6740362632,parameter_id,MGP%_ALZ_121_001,no valid spelling of this ID for this parameter name in the data
+an6915280804,parameter_id,ESLIM_008_00)1_012,no valid spelling of this ID for this parameter name in the data
+an7010757930,parameter_id,IMPC_GEO_042&_002,no valid spelling of this ID for this parameter name in the data
+an7117177974,parameter_id,HRWLLA+_ECG_002_001,no valid spelling of this ID for this parameter name in the data
+an7327047425,parameter_id,JAX#LA_ECG_004_001,no valid spelling of this ID for this parameter name in the data
+an7448922027,parameter_id,M-G-P._007_001_013,no valid spelling of this ID for this parameter name in the data
+an7555331287,parameter_id,JAXLA_CS(D_004_001,no valid spelling of this ID for this parameter name in the data
+an7601630180,parameter_id,HRWLLA_CBC_01_0_001,no valid spelling of this ID for this parameter name in the data
+an7750102418,parameter_id,IMPC!_CSD_018_*001,no valid spelling of this ID for this parameter name in the data
+an8151595311,parameter_id,ESL#IM_003_001_011,no valid spelling of this ID for this parameter name in the data
+an8151763611,parameter_id,HRWLI!P_CSD_030_001,no valid spelling of this ID for this parameter name in the data
+an8212804284,parameter_id,MGP_I.MM_1(03_001,no valid spelling of this ID for this parameter name in the data
+an8250361035,parameter_id,HRWLIP_CSD_049_*002,no valid spelling of this ID for this parameter name in the data
+an8366436289,parameter_id,HRW#LLA_HEM_006_001,no valid spelling of this ID for this parameter name in the data
+an8429393542,parameter_id,JAX(LA_CSD_007_001,no valid spelling of this ID for this parameter name in the data
+an8508502969,parameter_id,ESLIM_006_001_0+24,no valid spelling of this ID for this parameter name in the data
+an8583180242,parameter_id,IMPC_IMM_054_-001,no valid spelling of this ID for this parameter name in the data
+an8713874696,parameter_id,IMP.C_OWT_023_001,no valid spelling of this ID for this parameter name in the data
+an8761116372,parameter_id,IMPC_IMM^_056_001,no valid spelling of this ID for this parameter name in the data
+an8960666955,parameter_id,ESL!IM_015_001_007,no valid spelling of this ID for this parameter name in the data
+an8987262577,parameter_id,ESLIM_015_001_01!0,no valid spelling of this ID for this parameter name in the data
+an9110039239,parameter_id,J%AXLA_DXA_002_001,no valid spelling of this ID for this parameter name in the data
+an9282169721,parameter_id,MGP)__CSD_120_001,no valid spelling of this ID for this parameter name in the data
+an9357167537,parameter_id,ccp_xry_001_001,no valid spelling of this ID for this parameter name in the data
+an9364906278,parameter_id,HRWLLA_PAT_0@02_002,no valid spelling of this ID for this parameter name in the data
+an9392608026,parameter_id,IMPC_IMM_076_*001,no valid spelling of this ID for this parameter name in the data
+an9458318671,parameter_id,HRWLLA_CSD_004_00.1,no valid spelling of this ID for this parameter name in the data
+an9736885544,parameter_id,HRWLLA+_ECG_006_001,no valid spelling of this ID for this parameter name in the data
+an6188745037,pvalue,1.159436137,outside the SOP range 0-1
+an9998804041,pvalue,1.5,outside the SOP range 0-1

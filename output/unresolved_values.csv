@@ -1,0 +1,31 @@
+analysis_id,field,raw_value,reason
+an1025655307,allele_symbol,Itga8<tm1b(KOMP)Wt$si>,no valid spelling of this allele for this gene in the data
+an1088383364,allele_symbol,C1RL<TM1B(EUCOMM)HMGU>,no valid spelling of this allele for this gene in the data
+an1153421647,allele_symbol,Mlc1<tm1.1($KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an1376188432,allele_symbol,Loxl4<tm1.1(K&OMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an1610743760,allele_symbol,Emc10<tm1b(EUCOMM@)Wtsi>,no valid spelling of this allele for this gene in the data
+an2236901684,allele_symbol,Kat5<t$m1.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an2400745157,allele_symbol,Emc10<t#m1b(EUCOMM)Wtsi>,no valid spelling of this allele for this gene in the data
+an2412585242,allele_symbol,Capn8<tm1.1(#KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an3031720750,allele_symbol,Spata31d1c<tm2%b(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an3445159767,allele_symbol,Dmac2l<t+m1b(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an4049769799,allele_symbol,Mlc1<-tm1.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an4468091611,allele_symbol,Dmac2l<+tm1b(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an4631997517,allele_symbol,Tmtc4<tm1$.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an4684638969,allele_symbol,Dapk1<tm1b+(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an5045055300,allele_symbol,#Clstn3<tm1b(E$UCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an5228474898,allele_symbol,Msantd1<tm1.1(.KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an5972492681,allele_symbol,C1rl<tm1b(EUCOMM!)Hmgu+>,no valid spelling of this allele for this gene in the data
+an6002013012,allele_symbol,Pik3r2<tm1e_(KOMP)Wtsi>,no valid spelling of this allele for this gene in the data
+an6334112062,allele_symbol,^Tmtc4<tm1.1(KOMP^)Vlcg>,no valid spelling of this allele for this gene in the data
+an6448452857,allele_symbol,Arl5c<tm1).1(KOM*P)Vlcg>,no valid spelling of this allele for this gene in the data
+an7044395858,allele_symbol,Dcaf15<tm1a)(EUCOMM)Hmgu>,no valid spelling of this allele for this gene in the data
+an7281152107,allele_symbol,(Prdm15<tm1b(EUCOMM)W@tsi>,no valid spelling of this allele for this gene in the data
+an7289213917,allele_symbol,Arl5c<tm1.1-(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an7401145974,allele_symbol,Mslnl<tm1b(EUCOMM)W)tsi>,no valid spelling of this allele for this gene in the data
+an8208144715,allele_symbol,Dapk1<tm1b(EUCO.MM)Hmgu>,no valid spelling of this allele for this gene in the data
+an9435714481,allele_symbol,Tmtc4<tm1.1(KOMP)Vlcg!>,no valid spelling of this allele for this gene in the data
+an9477613820,allele_symbol,Siva1<tm1b(EUCOMM)Hm#gu>,no valid spelling of this allele for this gene in the data
+an9484828543,allele_symbol,Castor1<tm1%.1(KOMP)Vlcg>,no valid spelling of this allele for this gene in the data
+an6188745037,pvalue,1.159436137,outside the SOP range 0-1
+an9998804041,pvalue,1.5,outside the SOP range 0-1
