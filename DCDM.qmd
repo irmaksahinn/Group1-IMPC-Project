@@ -1,0 +1,1624 @@
+---
+title: "RScript_IMPC_DataCleaning"
+format: html
+editor: visual
+---
+
+# 1. Introduction
+
+## 1.1 Project overview
+
+This project uses experimental data from the International Mouse Phenotyping Consortium (IMPC). The dataset contains information about genetically modified mice, including gene identifiers, mouse strains, phenotyping parameters, experimental analysis identifiers and statistical p-values.
+
+The purpose of this stage is to combine the raw experimental data files and four reference files into clean, structured tables, and to assess data quality before designing the relational database and developing the R Shiny dashboard.
+
+## 1.2 Aims of data cleaning
+
+The main aims are to:
+
+- combine the individual raw CSV files into one dataset
+- standardise variable names
+- identify and standardise missing values
+- assess every variable against the IMPC Standard Operating Procedure (SOP)
+- repair values only when the data itself provides the evidence, and leave the rest unresolved
+- merge or remove duplicate records
+- record every changed value in a change log, and every value that could not be resolved in a separate file
+- leave the parameter, procedure, disease and Gene Ontology (GO) files unchanged: they are loaded as-is into staging tables, and SQL prepares them during database loading
+
+## 1.3 Data cleaning approach
+
+The IMPC SOP is the main reference for validity. Where the SOP gives a format, list of permitted values, length or range, the variable is checked against it.
+
+Some apparent errors involve extra characters, punctuation or differences in capitalisation. Where two spellings share the same letters and digits, the workflow can compare them within the same gene or parameter. The most frequent valid spelling may be used as a candidate, but frequency alone does not prove that a value is correct. Values are changed only where the comparison rule and available evidence support the correction.
+
+A value that cannot be fixed this way is not guessed. It is set to missing in the cleaned data, and the raw value is saved in unresolved_values.csv so it can be resolved later without losing information.
+
+# 2. Data sources
+
+## 2.1 Raw experimental data
+
+The raw data were supplied as 27,117 small CSV files. Each file contains one analysis, stored as field names in the first column and values in the second.
+
+## 2.2 IMPC Standard Operating Procedure
+
+The SOP lists the expected data fields, data types, minimum and maximum values, examples and remarks. It is read below and used throughout.
+
+## 2.3 Reference files
+
+Four further files are supplied: the parameter description file, the procedure file, the disease file (Disease Ontology) and the bespoke Gene Ontology file. The group decided not to fix these in R. They are loaded unchanged into staging tables in the database, and SQL prepares them there. This document cleans only the experimental analysis data.
+
+# 3. Setting up
+
+## 3.1 Loading packages
+
+The \|\> pipe needs R 4.1 or later, .by needs dplyr 1.1 or later, and separate_wider_delim() needs tidyr 1.3 or later.
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(readr)
+library(tibble)
+library(knitr)
+library(purrr)
+```
+
+## 3.2 Folders
+
+All paths are relative to the project folder so the document runs on any computer that has the group's folder layout. This document is in the root folder (IMPC_project), reading raw and reference inputs from the 'data/' subfolder and writing all cleaned datasets, logs and qc reports to the 'output/' subfolder.
+
+| Folder | Contents |
+|------------------------------------|------------------------------------|
+| 'data/raw/' | 'group1_data/' (27117 raw analysis csv files) |
+| 'data/reference/' | 'IMPC_SOP_2026.csv', and the five other reference files (query genes, parameter, procedure, disease, GO) |
+| 'output/' | Everything this document writes ('impc_analysis_clean.csv', logs, unresolved values, 'qc_report.txt') |
+|  |  |
+
+```{r}
+# holds the group1_data/
+in_dir <- file.path("data", "raw")
+
+#sop, reference files
+meta_dir <- file.path("data", "reference")
+
+#cleaned outputs, logs, qc_report
+out_dir <- "output"
+
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+
+stopifnot(dir.exists(file.path(in_dir, "group1_data")), file.exists(file.path(meta_dir, "IMPC_SOP_2026.csv")))
+```
+
+## 3.3 Helper functions
+
+Four small tools are used throughout.
+
+- note() prints a message and adds it to a QC report saved at the end.
+
+- log_changes() records every value that is changed (file, field, old value, new value and rule).
+
+- add_unresolved() records values that cannot be fixed, so they are quarantined rather than guessed.
+
+- make_key() and canonical_by_key() compare spellings. The key is lower case with only letters and digits. Within a group the most frequent valid spelling wins. A tie between two valid spellings has no winner, and the value is left unresolved.
+
+Quality control messages: The first function creates a place to store quality control (QC) messages. The note() function prints messages in the R console and saves them in a vector. These messages can be written to a QC report at the end of the cleaning process, providing a record of important checks and their results.
+
+```{r}
+#create an empty character vector to store messages for qc_report.txt
+qc <- character()
+
+#define a function to print a message and it in the qc report
+note <- function(...) {
+  msg <- paste0(...)
+  message(msg)
+  qc <<-c(qc, msg)
+}
+```
+
+Recording changes: The log_changes() function records values that have been changed during cleaning. For each change, it stores the analysis ID, field name, original value, replacement value and rule applied. This provides an audit trail so that changes can be reviewed and traced back to the original data.
+
+```{r}
+# Create an empty list to store records of changed values for cleaning_log.csv
+change_log <- list()
+
+# Define a function to record values that have changed during cleaning
+log_changes <- function(ids, field, old, new, rule) {
+  
+  # Identify values that are unchanged, including cases where both are NA
+  same <- (is.na(old) & is.na(new)) |
+    (!is.na(old) & !is.na(new) & old == new)
+  
+  # Identify values that have changed
+  hit <- !same
+  
+  # Only record changes if at least one value has changed
+  if (any(hit)) {
+    
+    # Add the changed values and their details to the change log
+    change_log[[length(change_log) + 1]] <<- tibble(
+      analysis_id = ids[hit], # Store the analysis IDs of changed records
+      field = field, # Store the name of the field being changed
+      old_value = old[hit], # Store the original values
+      new_value = new[hit], # Store the replacement values
+      rule = rule # Record the rule used to make the change
+    )
+  }
+  # Return the number of values that were changed
+  sum(hit)
+}
+```
+
+Recording unresolved values: Some values may not be possible to validate or correct using the information available in the SOP. Rather than guessing, these values are recorded separately with their analysis ID, field name, original value and reason for being unresolved. Their cleaned values can then be left as missing ( NA), while the original information is preserved for later review.
+
+```{r}
+# Create an empty list to store unresolved values
+unresolved <- list()
+
+# Define a function to record values that cannot be resolved
+add_unresolved <- function(ids, field, raw, reason) {
+  
+  # Identify values that are not missing and therefore need recording
+  keep <- !is.na(raw)
+  
+  # Only record unresolved values if at least one exists
+  if (any(keep)) {
+    
+    # Add the unresolved values and their details to the list
+    unresolved[[length(unresolved) + 1]] <<- tibble(
+      analysis_id = ids[keep], # Store the analysis IDs
+      field = field, # Store the name of the field
+      raw_value = raw[keep], # Preserve the original unresolved values
+      reason = if (length(reason) > 1) reason[keep] else reason
+      # Store the reason why each value could not be resolved
+    )
+  }
+  # Return the number of unresolved values recorded
+  sum(keep)
+}
+```
+
+Creating comparison keys: The make_key() function creates a standardised comparison key by converting text to lower case and removing punctuation and other non-alphanumeric characters. This allows differently formatted values to be compared. However, matching keys alone do not prove that two values are equivalent, so any proposed correction must still be supported by the SOP.
+
+```{r}
+# Define a function to create a comparison key for values
+make_key <- function(x) {
+  # Convert values to lower case and remove all characters except letters
+  # and numbers, so differently formatted spellings can be compared
+  str_to_lower(str_replace_all(x, "[^A-Za-z0-9]",
+                               ""))
+}
+```
+
+Comparing alternative spellings: The canonical_by_key() function compares values that share the same comparison key. It identifies valid spellings and determines whether one spelling occurs more frequently than the others within a group. If there is no clear winner, the function returns a missing value rather than selecting one arbitrarily. This function is only appropriate for corrections where the equivalence of the spellings can be justified. Frequency alone is not sufficient evidence that a value is correct under the SOP.
+
+```{r}
+canonical_by_key <- function(values, valid_fn, group = NULL) {
+  
+  # Create a table containing the original values, comparison keys and groups
+  df <- tibble(
+    v = values, # Store the original values
+    k = make_key(values), # Create a key for comparing spellings
+    g = if (is.null(group)) "all" else group
+    # Use one group if no grouping variable has been supplied
+  ) |>
+    filter(!is.na(v)) # Exclude missing values from the comparison
+  
+  # Find the most frequent valid spelling for each key within each group
+  winners <- df |>
+    filter(valid_fn(v)) |> # Keep only values that pass the validity check
+    count(g, k, v, name = "n") |> # Count occurrences of each spelling
+    group_by(g, k) |> # Group values by their group and comparison key
+    filter(sum(n == max(n)) == 1, n == max(n)) |>
+    # Keep a spelling only if it has the highest count and no tie exists
+    ungroup() # Remove grouping from the resulting table
+  
+  # Match the selected spelling back to each original value
+  out <- tibble(
+    v = values, # Keep the original values
+    k = make_key(values), # Recreate their comparison keys
+    g = if (is.null(group)) "all" else group
+    # Use the same grouping variable as in the winners table
+  ) |>
+    left_join(
+      winners |> select(g, k, canon = v),
+      by = c("g", "k")
+    )
+  # Attach the winning spelling to values with a matching key
+  
+  # Return the selected spelling; unmatched or tied values will be NA
+  out$canon
+}
+```
+
+## 3.4 The sop and its permitted values
+
+```{r}
+sop <- read_csv(file.path(meta_dir, "IMPC_SOP_2026.csv"), show_col_types = FALSE)
+str(sop)
+
+allowed_strain <- c("B6Brd;B6Dnk;B6N-Tyr<c-Brd>", "C57BL/6Brd-Tyr<c-Brd>", "C57BL/6Dnk", "C57BL/6JTyr;C57BL/6N", "C57BL/6N", "C57BL/6NCrl", "C57BL/6NJ", "C57BL/6NTac", "C57BL/6NTacDen")
+
+allowed_stage <- c("E12.5", "E15.5", "E18.5", "E9.5", "Early adult", "Late adult", "Middle aged adult")
+
+allowed_lacz <- c("No data", "ambiguous", "expression", "imageOnly", "no expression", "tissue not available")
+
+lacz_cols <- c("lacz_blood", "lacz_brain", "lacz_colon", "lacz_eye", "lacz_heart", "lacz_kidney", "lacz_liver", "lacz_lung", "lacz_skeletal_muscle", "lacz_skin", "lacz_vascular_system")
+```
+
+# 4. Importing the raw data
+
+## 4.1 Identifying the files
+
+```{r}
+raw_files <- list.files(file.path(in_dir, "group1_data"),
+                        pattern = "\\.csv$", full.names = TRUE)
+note("Raw analysis files read: ", length(raw_files))
+```
+
+## 4.2 Importing the files
+
+Each file is one analysis stored as field, value rows. All files are read as text, with na.strings = character(0) so that nothing is converted silently, and combined into one long table of file, field and value.
+
+```{r}
+read_one <- function(f) {
+  x <- read.csv(f, header = FALSE, colClasses = "character",
+                na.strings = character(0), strip.white = FALSE,
+                encoding = "UTF-8")
+  tibble(source_file = basename(f), field = x[[1]], value = x[[2]])
+}
+long <- map_dfr(raw_files, read_one)
+dim(long)
+```
+
+## 4.3 Standardizing variable names
+
+Field names are trimmed and converted to lower case. The values are not changed. Before renaming, the raw field names are compared with the fields defined by the SOP. The lacz\_\* wildcard is expanded to the 11 tissue fields used in this dataset.
+
+```{r}
+raw_names <- sort(unique(str_to_lower(str_trim(long$field))))
+sop_fields <- c(
+  str_to_lower(str_trim(sop$dataField[sop$dataField != "lacz_*"])),
+  lacz_cols
+)
+note("Distinct raw field names: ", length(raw_names))
+```
+
+```{r}
+note("Expected SOP fields after expanding lacz_*: ", length(sop_fields))
+```
+
+```{r}
+raw_names_not_in_sop <- setdiff(raw_names, sop_fields)
+raw_names_not_in_sop
+```
+
+The names not listed directly in the expanded SOP fields are reviewed against the standardisation table below. These are expected to be alternative raw names, not automatically invalid fields.
+
+| Original variable name | Standardized variable name |
+|------------------------|----------------------------|
+| eye                    | lacz_eye                   |
+| kidney                 | lacz_kidney                |
+| p_value                | pvalue                     |
+| parameter_stable_id    | parameter_id               |
+| skeletal_muscle        | lacz_skeletal_muscle       |
+| skin                   | lacz_skin                  |
+
+The following check confirms that the tissue-field renamings below do not create a duplicate field within any individual source file.
+
+```{r}
+name_pairs <- list(
+  c("blood", "lacz_blood"),
+  c("brain", "lacz_brain"),
+  c("colon", "lacz_colon"),
+  c("eye", "lacz_eye"),
+  c("heart", "lacz_heart"),
+  c("kidney", "lacz_kidney"),
+  c("liver", "lacz_liver"),
+  c("lung", "lacz_lung"),
+  c("skeletal_muscle", "lacz_skeletal_muscle"),
+  c("skin", "lacz_skin"),
+  c("vascular_system", "lacz_vascular_system")
+)
+pair_counts <- sapply(name_pairs, function(p) {
+  long |>
+    mutate(f = str_to_lower(str_trim(field))) |>
+    filter(f %in% p) |>
+    summarise(both_names = n_distinct(f) == 2, .by = source_file) |>
+    pull(both_names) |>
+    sum()
+})
+pair_counts
+```
+
+```{r}
+stopifnot(all(pair_counts == 0))
+```
+
+```{r}
+long <- long |>
+  mutate(field = str_to_lower(str_trim(field)),
+         field = case_when(
+           field %in% c("eye", "kidney", "skeletal_muscle", "skin", "blood",
+                        "brain", "colon", "heart", "liver", "lung",
+                        "vascular_system") ~ paste0("lacz_", field),
+           field == "p_value" ~ "pvalue",
+           field == "parameter_stable_id" ~ "parameter_id",
+           TRUE ~ field))
+expected_fields <- c("gene_accession_id", "gene_symbol", "allele_symbol",
+                     "strain_name", "parameter_id", "pvalue", "parameter_name",
+                     "mouse_life_stage", lacz_cols, "analysis_id")
+odd_fields <- setdiff(unique(long$field), expected_fields)
+note("Unexpected field names after renaming: ",
+     if (length(odd_fields)) paste(odd_fields, collapse = ", ") else "none")
+```
+
+# 5. Combining and reshaping
+
+## 5.1 Reshaping to one row per analysis
+
+The long table is pivoted so that each file becomes one row and each field a column. A field a file lacks becomes missing ( NA); nothing is invented to fill it.
+
+Before reshaping, files are compared using their field and value pairs. Sorting the pairs means that files are still recognised as identical if their rows appear in a different order.
+
+```{r}
+file_signature <- long |>
+  arrange(source_file, field, value) |>
+  summarise(
+    signature = paste(paste(field, value, sep = "="), collapse = "|"),
+    .by = source_file
+  )
+n_identical_files <- sum(duplicated(file_signature$signature))
+note("Files with an identical field/value signature: ", n_identical_files)
+```
+
+This check is performed before the data are reshaped. The later duplicate-record check is performed on the cleaned records, so its count may differ.
+
+```{r}
+# Identify missing variables in each file
+files_with_missing_field <- long |>
+  group_by(source_file) |>
+  summarise(
+    missing_fields = list(setdiff(expected_fields, field)),
+    .groups = "drop"
+  ) |>
+  filter(lengths(missing_fields) > 0) |>
+  mutate(
+    source_file = basename(source_file),
+    missing_fields = vapply(missing_fields, paste, collapse = ", ", FUN.VALUE = character(1))
+  )
+# Reshape the data into one row per file
+wide <- long |>
+  pivot_wider(names_from = field, values_from = value)
+# Add expected columns that are absent from the dataset
+for (col in setdiff(expected_fields, names(wide))) {
+  wide[[col]] <- NA_character_
+}
+# Arrange columns in the expected order
+wide <- wide |>
+  select(source_file, all_of(expected_fields))
+# Report missing fields and final dataset dimensions
+note("Files with missing variables: ", nrow(files_with_missing_field))
+```
+
+```{r}
+files_with_missing_field
+```
+
+```{r}
+dim(wide)
+```
+
+## 5.2 Standardizing missing values
+
+The raw data may contain missing values represented as text, such as "NA", or as empty strings (""). These are not automatically recognised as missing when the files are imported as text.
+
+The following code first counts the existing missing values. It then trims unnecessary spaces and replaces text "NA" and empty strings with R’s actual missing-value marker, NA. The number of missing values is counted again to check how many were identified during this step.
+
+```{r}
+# Count literal "NA" strings before converting them to real missing values
+n_na_text <- sum(long$value == "NA", na.rm = TRUE)
+note('Literal "NA" strings in the raw values: ', n_na_text)
+```
+
+```{r}
+before_na <- sum(is.na(wide))
+wide <- wide |>
+  mutate(
+    across(-source_file, ~ str_squish(.x)),
+    across(-source_file, ~ if_else(.x %in% c("NA",
+                                             ""), NA_character_, .x)))
+after_na <- sum(is.na(wide))
+note("Missing cells before/after standardising NA and empty strings: ",
+     before_na, " / ", after_na)
+```
+
+```{r}
+clean <- wide
+```
+
+The literal "NA" count is reported separately from fields that were absent from source files. The final missing-cell count also includes empty strings converted to NA and fields that were absent when the files were reshaped. The actual counts are printed by the code rather than assumed in advance.
+
+# 6. Data validation and cleaning using the sop
+
+Each variable is checked against the requirements in the IMPC SOP. Where a value can be corrected using an established rule, the change is recorded in the cleaning log. Values that cannot be resolved are recorded separately, rather than being guessed. The cleaned data are checked again to identify any remaining issues.
+
+## 6.1 Analysis IDs
+
+The analysis ID identifies each experimental analysis. The SOP describes its expected format, and the file names provide an additional way to check the IDs. Before recovering the missing ID, the following diagnostic compares the recorded IDs with the file names. A file ending in \_1.csv may be a copy of the original analysis file.
+
+```{r}
+file_id <- str_remove(clean$source_file, "\\.csv$")
+id_status <- case_when(
+  is.na(clean$analysis_id) ~ "missing",
+  clean$analysis_id == file_id ~ "equals file name",
+  TRUE ~ "differs from file name"
+)
+table(id_status)
+```
+
+```{r}
+# Check whether differing IDs belong to numbered copies and match the base filename
+base_file_id <- str_remove(clean$source_file, "(_\\d+)?\\.csv$")
+different_rows <- id_status == "differs from file name"
+all_differing_are_numbered_copies <- all(
+  str_detect(clean$source_file[different_rows], "_\\d+\\.csv$")
+)
+all_differing_ids_match_base_name <- all(
+  clean$analysis_id[different_rows] == base_file_id[different_rows]
+)
+all_differing_are_numbered_copies
+```
+
+```{r}
+all_differing_ids_match_base_name
+```
+
+The checks above provide evidence about whether files with a numbered suffix contain an analysis ID matching the base filename. The following step then recovers the one missing analysis ID and records that change.
+
+```{r}
+id_from_file <- str_remove(clean$source_file, "(_\\d+)?\\.csv$")
+n <- log_changes(id_from_file, "analysis_id", clean$analysis_id,
+                 coalesce(clean$analysis_id, id_from_file),
+                 "missing analysis_id taken from file name")
+clean$analysis_id <- coalesce(clean$analysis_id, id_from_file)
+note("analysis_id recovered from file name: ", n)
+```
+
+```{r}
+note("analysis_id not matching file name: ", sum(clean$analysis_id != id_from_file))
+```
+
+## 6.2 Gene accession IDs and gene symbols
+
+The gene accession ID provides a unique identifier for a mouse gene, while the gene symbol provides its recognised name. The SOP specifies the expected format and length of gene symbols. The first check identifies accession IDs that do not match the expected MGI format.
+
+The following code then compares gene symbols associated with each accession. It attempts to identify a consistent spelling, records replacements and quarantines symbols that cannot be resolved. Missing symbols may also be filled where a suitable symbol is identified for the accession.
+
+The results are checked to see whether each accession has only one associated gene symbol and how many missing symbols remain.
+
+The MGI: prefix is 4 characters long.
+
+- 9 characters total = MGI: + 5 digits
+
+- 11 characters total = MGI: + 7 digits
+
+```{r}
+acc_ok <- str_detect(clean$gene_accession_id, "^MGI:\\d{5,7}$")
+note("gene_accession_id failing MGI:\\d+ format: ", sum(!acc_ok, na.rm = TRUE), "; missing: ", sum(is.na(clean$gene_accession_id)))
+```
+
+Defining a valid gene symbol: A gene symbol is checked for its expected character pattern. The rule used here requires the symbol to begin with a capital letter or a number. It allows letters, numbers, hyphens and dots, but restricts where capital letters can appear.
+
+This is a pattern-based check. It does not, by itself, prove that a symbol is biologically correct.
+
+```{r}
+valid_symbol <- function(x) str_detect(x, "^[A-Z0-9][A-Za-z0-9.\\-]*$") & !str_detect(x, "^[A-Z]{3}") & !str_detect(x, "(?<=.)[A-Z]{2}")
+```
+
+Finding possible correct spellings: The next step looks for gene symbols that pass the pattern check. The records are grouped by gene accession ID, so symbols are compared only when they have the same accession ID. The code then counts how often each spelling appears.
+
+For symbols containing a hyphen or dot, the code requires the spelling to appear in at least two rows before accepting it as a possible candidate. This is intended to reduce the risk of accepting an unusual or damaged spelling based on a single occurrence.
+
+The next check counts non-missing gene symbols that fail the format rule before the spelling comparison. This provides a before-cleaning figure that can be compared with the final validation results.
+
+```{r}
+note(
+"Non-missing gene_symbol values failing the format rule before cleaning: ",
+sum(!valid_symbol(clean$gene_symbol), na.rm = TRUE)
+)
+```
+
+```{r}
+symbol_votes <- clean |>
+  filter(!is.na(gene_symbol), valid_symbol(gene_symbol)) |>
+  count(gene_accession_id, gene_symbol) |>
+  filter(!str_detect(gene_symbol, "[.\\-]") | n >= 2) |>
+  group_by(gene_accession_id) |>
+  mutate(tie = sum(n == max(n)) > 1) |>
+  filter(n == max(n)) |> ungroup()
+```
+
+Choosing between spellings: The code then identifies the most frequently occurring valid spelling for each gene accession ID. This spelling is treated as the preferred spelling. If two or more spellings have the same highest count, the accession ID is recorded as a tie rather than choosing one randomly.
+
+The preferred spellings are stored in symbol_map, while accession IDs with tied results are stored in tied.
+
+The code chooses symbol because it appears more often, assuming both spellings pass the earlier checks.
+
+```{r}
+symbol_map <- symbol_votes |> filter(!tie) |>
+  select(gene_accession_id, winner = gene_symbol)
+tied <- symbol_votes |> filter(tie) |> distinct(gene_accession_id)
+```
+
+Comparing the original symbols: The selected spelling is matched back to the original dataset using the gene accession ID. Each original gene symbol is then compared with the selected spelling.
+
+The comparison uses make_key() to ignore differences in capitalisation and punctuation. This means that two spellings with the same letters and numbers can be treated as equivalent for comparison. If the original spelling does not match the selected spelling in this way, it is not retained by this step.
+
+```{r}
+w <- symbol_map$winner[match(clean$gene_accession_id, symbol_map$gene_accession_id)]
+# A row keeps the winner only if its own spelling has the same letters and digits
+new_sym <- if_else(!is.na(w) & !is.na(clean$gene_symbol) & make_key(clean$gene_symbol) == make_key(w), w, NA_character_)
+```
+
+Filling missing gene symbols: Where a gene symbol is missing, the code checks whether a preferred spelling is available for its gene accession ID. If one is available, the missing symbol is filled using that spelling. The number of filled values is recorded so that the change can be reported later.
+
+```{r}
+# A missing symbol is filled from its accession
+filled <- is.na(clean$gene_symbol) & !is.na(w)
+n_filled <- log_changes(
+  clean$analysis_id[filled],
+  "gene_symbol",
+  clean$gene_symbol[filled],
+  w[filled],
+  "missing symbol filled from its MGI accession")
+new_sym[filled] <- w[filled]
+```
+
+Recording unresolved symbols: Some gene symbols cannot be resolved confidently using these rules. These include symbols associated with tied results, symbols with no acceptable candidate spelling, and symbols whose letters or numbers differ from the preferred spelling.
+
+These values are recorded as unresolved rather than being assigned a preferred spelling. This provides a record of values that require further checking.
+
+```{r}
+reason <- case_when(
+  is.na(clean$gene_symbol) ~ NA_character_,
+  clean$gene_accession_id %in% tied$gene_accession_id ~ "tie between two valid spellings for this accession",
+  is.na(w) ~ "no spelling for this accession meets the SOP format",
+  is.na(new_sym) ~ "letters differ from this accession's symbol",
+  TRUE ~ NA_character_)
+n_unres <- add_unresolved(clean$analysis_id, "gene_symbol",
+                          if_else(is.na(reason), NA_character_, clean$gene_symbol), reason)
+```
+
+Applying the changes and reporting results: Finally, the code records the changes made to the gene symbols and updates the cleaned dataset. It also reports the number of corrected symbols, missing symbols filled using accession IDs, and unresolved values. These counts provide a summary of the changes made during this cleaning step.
+
+```{r}
+n_unres_acc <- n_distinct(clean$gene_accession_id[!is.na(reason)])
+n <- log_changes(clean$analysis_id, "gene_symbol", clean$gene_symbol,
+                 if_else(is.na(reason) & !filled, new_sym, clean$gene_symbol),
+                 "case or stray characters fixed to this accession's majority spelling")
+clean$gene_symbol <- new_sym
+note("gene_symbol values corrected: ", n, "; missing filled from accession: ", n_filled,
+     "; unresolved values: ", n_unres, " (", n_unres_acc, " accessions)")
+```
+
+Check the result: each accession should now have one symbol, and the unresolved values should be a short list that can be reviewed by eye.
+
+```{r}
+# Each accession should have at most one symbol
+clean |>
+  filter(!is.na(gene_symbol)) |>
+  distinct(gene_accession_id, gene_symbol) |>
+  count(gene_accession_id) |>
+  filter(n > 1)
+```
+
+```{r}
+# unresolved symbols left missing
+sum(is.na(clean$gene_symbol)) 
+```
+
+```{r}
+n_distinct(clean$gene_symbol, na.rm = TRUE)
+```
+
+## 6.3 Allele symbols
+
+An allele symbol contains the gene symbol followed by information about the genetic modification, called the construct. The SOP specifies the expected structure of the allele symbol and the format of the construct.
+
+construct example: Prdm14\<tm1b(EUCOMM)Wtsi\>
+
+The code checks the brackets, compares the gene-symbol prefix with the recorded gene symbol, and checks whether the construct follows one of the recognised formats.
+
+Values that cannot be assessed or corrected using the available SOP information are recorded as unresolved rather than being assigned a guessed construct.
+
+The remaining unresolved allele symbols are retained in the unresolved-values file so that they can be investigated separately.
+
+The function below checks whether a construct follows one of the recognised formats. It returns TRUE if the construct passes the check and FALSE if it does not.
+
+```{r}
+valid_super <- function(x) {
+  !is.na(x) & (
+    str_detect(x, "^tm\\d+[a-e]?(\\.\\d+)?[a-e]?(\\([A-Z]+\\))?[A-Z][a-z]*$") |
+      str_detect(x, "^Gt\\([A-Z0-9]+\\)[A-Z][a-z]+$"))
+}
+```
+
+The original allele symbols are saved so they can be compared with the cleaned versions later.
+
+The code checks whether each allele has opening and closing angle brackets, whether its gene symbol matches the recorded gene symbol, and whether its construct follows an accepted format.
+
+```{r}
+allele_before <- clean$allele_symbol
+allele_ok_before <- !is.na(clean$allele_symbol) &
+  str_detect(clean$allele_symbol, "^[^<>]+<[^<>]+>$") &
+  str_extract(clean$allele_symbol, "^[^<]+") == clean$gene_symbol &
+  valid_super(str_match(clean$allele_symbol, "<([^<>]+)>")[, 2])
+note("allele_symbol failing SOP before cleaning: ",
+     sum(!allele_ok_before | is.na(allele_ok_before)))
+```
+
+The construct is the information found between the angle brackets. This step extracts that information so that the construct can be checked and compared separately from the gene symbol.
+
+```{r}
+# Take the part between the angle brackets; if a bracket was damaged, take everything after the gene-name part.
+super <- str_match(clean$allele_symbol, "<(.+)>?$")[, 2] |> str_remove(">$")
+```
+
+The code compares constructs belonging to the same gene accession ID. It uses the most common valid spelling as the preferred version. This helps identify differences in how the same construct has been recorded.
+
+```{r}
+# Vote within the same gene only, among spellings already in the data.
+super_canon <- canonical_by_key(super, valid_super, group = clean$gene_accession_id)
+```
+
+The cleaned allele symbol is created by joining the gene symbol with the selected construct inside angle brackets. If no suitable construct or gene symbol is available, the allele symbol is left missing.
+
+```{r}
+new_allele <- if_else(is.na(super_canon) | is.na(clean$gene_symbol), NA_character_,
+                      paste0(clean$gene_symbol, "<", super_canon, ">"))
+```
+
+Values that cannot be resolved are given a reason, such as a missing gene symbol, damaged brackets or no valid construct being available. These values are recorded for later review.
+
+```{r}
+reason <- case_when(
+  is.na(clean$allele_symbol) ~ NA_character_,
+  !is.na(new_allele) ~ NA_character_,
+  is.na(clean$gene_symbol) ~ "gene symbol unresolved, so the prefix can't be checked",
+  is.na(super) ~ "angle brackets missing or damaged",
+  TRUE ~ "no valid spelling of this allele for this gene in the data")
+n_unres <- add_unresolved(clean$analysis_id, "allele_symbol",
+                          if_else(is.na(reason), NA_character_, clean$allele_symbol), reason)
+```
+
+Finally, the code records the changes, replaces the original allele symbols with the cleaned versions and reports how many values were corrected, left unresolved or missing in the original data.
+
+```{r}
+n <- log_changes(clean$analysis_id, "allele_symbol", clean$allele_symbol,
+                 if_else(is.na(reason), new_allele, clean$allele_symbol),
+                 "allele = gene symbol + this gene's majority superscript")
+clean$allele_symbol <- new_allele
+note("allele_symbol values corrected: ", n, "; unresolved: ", n_unres,
+     "; missing in raw data: ", sum(is.na(allele_before)))
+```
+
+## 6.4 Strain, life stage and lacz
+
+Strain names, mouse life stages and lacZ results have permitted values listed in the SOP. This means each recorded value can be compared against the appropriate list.
+
+The code checks whether values match the permitted terms. It also looks for differences in punctuation, spaces or capitalisation by comparing the letters and numbers in each value. Values that cannot be matched are recorded for review.
+
+This function compares a recorded value with the permitted values in the SOP. It returns the matching SOP term when the letters and numbers are the same. If no matching term is found, the value is left missing.
+
+```{r}
+to_vocab <- function(x, allowed) allowed[match(make_key(x), make_key(allowed))]
+```
+
+The code checks the strain names and mouse life stages against their permitted lists. It records the number of values that do not match, applies the matching SOP terms and reports any values that remain unresolved.
+
+```{r}
+for (spec in list(list("strain_name", allowed_strain),
+                  list("mouse_life_stage", allowed_stage))) {
+  col <- spec[[1]]; voc <- spec[[2]]
+  bad_before <- sum(!(clean[[col]] %in% voc))
+  new <- to_vocab(clean[[col]], voc)
+  n <- log_changes(clean$analysis_id, col, clean[[col]], new,
+                   "mapped to SOP vocabulary")
+  unmatched <- add_unresolved(clean$analysis_id, col,
+                              if_else(is.na(new), clean[[col]], NA_character_),
+                              "no SOP term with the same letters")
+  clean[[col]] <- new
+  note(col, ": ", bad_before, " values outside SOP list (incl. NA); ",
+       n, " corrected; ", unmatched, " could not be matched; ",
+       sum(is.na(new)), " missing after cleaning")
+}
+```
+
+The same process is applied to all 11 lacZ tissue columns. Each value is compared with the permitted lacZ terms in the SOP. Values that cannot be matched are recorded for review.
+
+```{r}
+for (col in lacz_cols) {
+  new <- to_vocab(clean[[col]], allowed_lacz)
+  add_unresolved(clean$analysis_id, col, if_else(is.na(new), clean[[col]], NA_character_),
+                 "no SOP lacZ term with the same letters")
+  n <- log_changes(clean$analysis_id, col, clean[[col]], new,
+                   "mapped to SOP lacZ vocabulary")
+  clean[[col]] <- new
+}
+```
+
+The final message reports the total number of lacZ values changed and the number of missing values remaining across all 11 tissue columns.
+
+```{r}
+note("lacZ values corrected across 11 tissues: ",
+     sum(map_int(change_log, ~ sum(str_starts(.x$field, "lacz_")))),
+     "; missing after cleaning: ", sum(is.na(clean[lacz_cols])))
+```
+
+## 6.5 Parameter IDs
+
+Parameter IDs identify the experimental measurements associated with each analysis. The code checks the ID formats and compares IDs recorded for the same parameter name.
+
+Where a value cannot be validated using the available SOP information, it is recorded as unresolved. Missing IDs are not inferred from parameter names alone, because the name does not independently establish the correct ID.
+
+The final checks report the number of distinct parameter IDs and identify any remaining missing or unresolved values.
+
+This function checks whether a parameter ID follows one of the two expected formats. These formats allow for different centre names and different ways of identifying a procedure.
+
+```{r}
+valid_pid <- function(x) str_detect(x, "^(M-G-P|[A-Z]+)(_[A-Z]{3}_\\d{3}_\\d{3}|_\\d{3}_\\d{3}_\\d{3})$")
+note("parameter_id missing in raw data: ", sum(is.na(clean$parameter_id)))
+```
+
+The code checks the parameter IDs and looks for a preferred spelling within each parameter name.
+
+Missing IDs are kept missing, and IDs without a suitable matching version are recorded as unresolved.
+
+```{r}
+new_pid <- canonical_by_key(clean$parameter_id, valid_pid, group = clean$parameter_name)
+reason <- if_else(!is.na(clean$parameter_id) & is.na(new_pid),
+                  "no valid spelling of this ID for this parameter name in the data", NA_character_)
+n_unres <- add_unresolved(clean$analysis_id, "parameter_id",
+                          if_else(is.na(reason), NA_character_, clean$parameter_id), reason)
+n <- log_changes(clean$analysis_id, "parameter_id", clean$parameter_id,
+                 if_else(is.na(reason), new_pid, clean$parameter_id),
+                 "case or stray characters fixed to the majority spelling for this parameter name")
+clean$parameter_id <- new_pid
+```
+
+The code reports how many parameter IDs were corrected, how many remain unresolved and how many are missing after cleaning.
+
+```{r}
+note("parameter_id corrected: ", n, "; unresolved: ", n_unres,
+     "; missing after cleaning: ", sum(is.na(clean$parameter_id)))
+```
+
+Check the result. The distinct number of IDs should now be close to the number of real parameters, and any ID that does not fit either shape should be looked at.
+
+```{r}
+n_distinct(clean$parameter_id, na.rm = TRUE)
+```
+
+```{r}
+# IDs that fit neither IMPC shape: expect none
+clean |>
+  filter(!is.na(parameter_id), !valid_pid(parameter_id)) |>
+  distinct(parameter_id)
+```
+
+## 6.6 p-values
+
+According to the SOP, p-values must be numeric and fall between 0 and 1.
+
+The code first converts the recorded values into numbers and checks for values that cannot be converted. It also counts missing values, values outside the permitted range and values equal to zero.
+
+```{r}
+# The p-values are converted into numeric values so they can be checked against the SOP 
+p <- suppressWarnings(as.numeric(clean$pvalue))
+
+# This check reports how many p-values are not numeric, how many are missing, how many are above or below the permitted range,
+note("pvalue not numeric: ", sum(is.na(p) & !is.na(clean$pvalue)),
+     "; missing: ", sum(is.na(clean$pvalue)),
+     "; > 1: ", sum(p > 1, na.rm = TRUE), "; < 0: ", sum(p < 0, na.rm = TRUE),
+     "; exactly 0: ", sum(p == 0, na.rm = TRUE))
+```
+
+Values outside the range of 0–1 are identified and set to missing. Values of exactly zero are retained because they may represent very small p-values that have been rounded down.
+
+```{r}
+p_new <- if_else(!is.na(p) & (p < 0 | p > 1), NA_real_, p)
+# Any p-values that cannot be used because they fall outside the permitted range are recorded, together with their original va
+add_unresolved(clean$analysis_id, "pvalue",
+               if_else(is.na(p_new) & !is.na(clean$pvalue), clean$pvalue, NA_character_),
+               "outside the SOP range 0-1")
+```
+
+```{r}
+invisible(log_changes(clean$analysis_id, "pvalue", clean$pvalue,
+                      if_else(is.na(p_new), NA_character_, clean$pvalue),
+                      "p-value outside [0,1] set to NA"))
+# The cleaned numeric p-values replace the original values in the dataset.
+clean$pvalue <- p_new
+```
+
+## 6.7 Duplicate records
+
+The raw data may contain multiple files representing the same analysis. Some files have names ending in \_1, indicating that they may be copies of another file.
+
+The code checks for duplicate records and removes exact copies. If two records contain the same analysis ID but have different information, it checks whether the differences are only due to missing values. Where one copy has a value and another is missing, the records can be combined. If there are genuine disagreements, the code stops rather than merging them automatically.
+
+The source file name is excluded when comparing records because two files can contain the same experimental information but have different file names.
+
+```{r}
+data_cols <- setdiff(names(clean), "source_file")
+n_before <- nrow(clean)
+# Exact duplicate records are removed. The code keeps one copy of each identical analysis
+clean <- clean |>
+  arrange(analysis_id, str_detect(source_file, "_\\d+\\.csv$")) |>
+  distinct(across(all_of(data_cols)), .keep_all = TRUE)
+note("Exact duplicate analyses removed: ", n_before - nrow(clean))
+```
+
+The remaining records are grouped by analysis ID to identify analyses that still appear more than once.
+
+```{r}
+dups <- clean |> group_by(analysis_id) |> filter(n() > 1) |> ungroup()
+# The code checks whether the remaining copies contain conflicting values. Differences caused only by missing information are
+real_conflict <- dups |>
+  summarise(across(all_of(setdiff(data_cols, "analysis_id")),
+                   ~ n_distinct(.x, na.rm = TRUE) > 1), .by = analysis_id) |>
+  filter(if_any(-analysis_id))
+note("Copies that differ only by a missing value (merged): ",
+     n_distinct(dups$analysis_id), "; copies with real conflicts: ", nrow(real_conflict))
+```
+
+```{r}
+# This check ensures that there are no unresolved conflicts. If any are found, the cleaning process stops so that they can be
+stopifnot(nrow(real_conflict) == 0)
+```
+
+Where duplicate copies differ only because one contains missing values, the code combines them by keeping the available non-missing information.
+
+The merged records are added back to the dataset. A final check confirms that each analysis ID appears only once, and the number of remaining records is displayed.
+
+```{r}
+merged <- dups |>
+  summarise(across(everything(), ~ first(na.omit(.x)) %||% NA), .by = analysis_id)
+clean <- clean |> group_by(analysis_id) |> filter(n() == 1) |> ungroup() |>
+  bind_rows(merged) |> arrange(analysis_id)
+stopifnot(!anyDuplicated(clean$analysis_id))
+nrow(clean)
+```
+
+The counts above are calculated from the imported data. They may differ from counts reported by another version of the workflow if the order of duplicate removal or manual review differs.
+
+## 6.8 Unresolved values
+
+Some values cannot be matched or corrected using the rules in the cleaning process. These are recorded separately so that the original information is not lost.
+
+The code combines the unresolved values collected during the previous cleaning steps, removes entries that have since been resolved through merging, and saves the remaining values in a separate CSV file.
+
+```{r}
+# All unresolved values recorded during cleaning are combined into one table. Duplicate entries are removed 
+unresolved_df <- bind_rows(unresolved) |> distinct()
+
+count(unresolved_df, field, reason)
+```
+
+```{r}
+# Show the distinct original values that remain unresolved
+unresolved_details <- unresolved_df |>
+  count(field, raw_value, reason, name = "records") |>
+  arrange(field, raw_value)
+unresolved_details
+```
+
+The code checks whether any unresolved values have since been recovered from another copy of the same analysis. Values that are now available in the cleaned dataset no longer need to remain on the unresolved list.
+
+```{r}
+resolved_after_merge <- map_lgl(seq_len(nrow(unresolved_df)), function(i)
+  !is.na(clean[[unresolved_df$field[i]]][match(unresolved_df$analysis_id[i], clean$analysis_id)]))
+unresolved_df <- unresolved_df[!resolved_after_merge, ] |> arrange(field, analysis_id)
+```
+
+The remaining unresolved values are sorted by field and analysis ID, then saved as unresolved_values_before_review.csv. This is the record before the manual review in Section 6.9; the final list, after the review, is saved as unresolved_values.csv.
+
+```{r}
+write_csv(unresolved_df, file.path(out_dir, "unresolved_values_before_review.csv"), na = "")
+note("Unresolved values before manual review (unresolved_values_before_review.csv): ", nrow(unresolved_df))
+```
+
+```{r}
+count(unresolved_df, field, reason)
+```
+
+# 7. Manual review and correction of unresolved values
+
+After the automated cleaning process, a second rule-based review was carried out on unresolved values to identify possible errors and recoverable information. A total of 104 unresolved values were carried forward: 31 allele symbols, 2 gene symbols, 69 parameter IDs and 2 p-values.
+
+The review generated proposed corrections using the existing data and matching records. Corrections were accepted only where the intended value could be established with sufficient confidence. Values that could not be reliably identified were left missing in the cleaned dataset and retained in the unresolved-values file.
+
+Each accepted correction was recorded separately, including the original value, corrected value and reason for the correction. Accepted changes were also added to the cleaning log. The original raw data were preserved unchanged.
+
+The review uses three kinds of evidence, stated for each correction:
+
+- Gene symbols: the MGI record for the accession ID, checked by hand (an outside source, used only to verify a proposed value).
+
+- Allele symbols: a valid construct for the same gene in the data, or the allele listed on the gene’s IMPC or MGI page.
+
+- Parameter IDs: the SOP rules for the field, applied automatically (see “Review and correct parameter IDs”).
+
+## 7.1 Prepare the unresolved values for review
+
+The unresolved values were joined to the cleaned dataset to provide additional gene and parameter information during the review. An empty table was created to store accepted corrections.
+
+```{r}
+# Add gene and parameter information to the unresolved values
+review_df <- unresolved_df |>
+  left_join(clean |>
+              distinct(
+                analysis_id,
+                gene_accession_id,
+                gene_symbol,
+                parameter_name),
+            by = "analysis_id")
+# Create an empty table to store accepted corrections
+manual_corrections <- tibble(
+  analysis_id = character(),
+  field = character(),
+  original_value = character(),
+  corrected_value = character(),
+  reason = character())
+# Check the number of unresolved values in each field
+count(unresolved_df, field)
+```
+
+## 7.2 Review and correct gene symbols
+
+Two gene symbols remained unresolved after the automated cleaning process. Specific proposed corrections were generated for these values. The proposed symbols were checked against the available gene information before being accepted.
+
+```{r}
+# Generate proposed gene symbol corrections
+gene_candidates <- review_df |>
+  filter(field == "gene_symbol") |>
+  mutate(
+    corrected_value = case_when(
+      raw_value == "CERS1" ~ "Cers1",
+      raw_value == "T&bc1d10a" ~ "Tbc1d10a",
+      TRUE ~ NA_character_)) |>
+  filter(!is.na(corrected_value)) |>
+  transmute(
+    analysis_id,
+    field = "gene_symbol",
+    original_value = raw_value,
+    corrected_value,
+    reason = "Removed an inserted character or corrected gene symbol capitalisation")
+```
+
+The proposed corrections were displayed for review.
+
+```{r}
+gene_candidates
+```
+
+Only enter the analysis IDs whose proposed gene symbols have been verified.
+
+Both proposed gene symbol candidates were checked against MGI on 25 November 2026.
+
+| Analysis ID | Accession | MGI symbol | Source |
+|------------------|------------------|------------------|------------------|
+| an2848432878 | MGI:2136690 | Cers1 | <https://www.informatics.jax.org/marker/MGI:2136690> |
+| an4846057252 | MGI:2144164 | Tbc1d10a | <https://www.informatics.jax.org/marker/MGI:2144164> |
+
+```{r}
+# Select verified gene symbol corrections (both confirmed in MGI, see table above)
+accepted_gene_ids <- c("an2848432878", "an4846057252")
+gene_corrections <- gene_candidates |>
+  filter(analysis_id %in% accepted_gene_ids)
+```
+
+The accepted gene symbol corrections were applied to the cleaned dataset and recorded in the cleaning log.
+
+```{r}
+# Apply accepted gene symbol corrections
+for (i in seq_len(nrow(gene_corrections))) {
+  id <- gene_corrections$analysis_id[i]
+  row <- match(id, clean$analysis_id)
+  if (is.na(row) || !is.na(clean$gene_symbol[row])) {
+    stop("Gene symbol row is missing or already populated")
+  }
+  log_changes(
+    id,
+    "gene_symbol",
+    gene_corrections$original_value[i],
+    gene_corrections$corrected_value[i],
+    gene_corrections$reason[i])
+  clean$gene_symbol[row] <- gene_corrections$corrected_value[i]
+}
+manual_corrections <- bind_rows(
+  manual_corrections,
+  gene_corrections)
+# The allele review below needs the corrected gene symbols, so the review
+# table is refreshed from the cleaned data.
+review_df <- review_df |>
+  select(-gene_symbol) |>
+  left_join(clean |> distinct(analysis_id, gene_symbol), by = "analysis_id")
+```
+
+## 7.3 Review the correct allele symbols
+
+Allele symbols were reviewed using the corresponding gene accession IDs and valid constructs already present in the cleaned dataset. This follows the approach used earlier in Section 6.3, where constructs were compared within the same gene.
+
+The existing valid_super() function was used to identify valid constructs. A proposed correction was generated only when the unresolved value matched a single valid construct for the same gene accession.
+
+```{r}
+# Extract valid constructs from existing allele symbols
+construct_reference <- clean |>
+  filter(
+    !is.na(gene_accession_id),
+    !is.na(allele_symbol)) |>
+  mutate(construct = str_match(allele_symbol, "<([^<>]+)>")[, 2]) |>
+  filter(valid_super(construct)) |>
+  distinct(gene_accession_id, construct) |>
+  mutate(
+    canonical_construct = canonical_by_key(
+      construct,
+      valid_super,
+      group = gene_accession_id),
+    construct_key = make_key(construct)) |>
+  filter(!is.na(canonical_construct)) |>
+  distinct(
+    gene_accession_id,
+    construct_key,
+    canonical_construct) |>
+  group_by(gene_accession_id, construct_key) |>
+  filter(n_distinct(canonical_construct) == 1) |>
+  ungroup()
+```
+
+The unresolved allele values were compared with the valid constructs for the same gene accession.
+
+Punctuation differences were ignored when comparing construct keys, but the corrected construct had to pass the existing validity check.
+
+```{r}
+# Extract the construct from each unresolved allele value
+allele_candidates <- review_df |>
+  filter(field == "allele_symbol") |>
+  mutate(
+    raw_construct = if_else(
+      str_detect(raw_value, fixed("<")),
+      str_extract(raw_value, "(?<=<)[^<>]+"),
+      raw_value),
+    raw_construct = str_remove(raw_construct, ">$"),
+    construct_key = make_key(raw_construct)) |>
+  left_join(
+    construct_reference,
+    by = c("gene_accession_id", "construct_key")) |>
+  mutate(
+    corrected_value = if_else(
+      !is.na(gene_symbol) & !is.na(canonical_construct),
+      paste0(gene_symbol, "<", canonical_construct, ">"),
+      NA_character_)) |>
+  filter(
+    !is.na(corrected_value),
+    corrected_value != raw_value) |>
+  transmute(
+    analysis_id,
+    field = "allele_symbol",
+    original_value = raw_value,
+    corrected_value,
+    reason = "Matched the construct to a valid allele for the same gene accession")
+```
+
+Two alleles were unresolved only because their gene symbol was (CERS1 and T&bc1d10a). With the gene symbols now corrected, a second route proposes them: the construct is kept if it is already valid, or else compared with valid constructs anywhere in the data (not only the same gene), and the gene prefix is rebuilt from the corrected symbol. Because this route can use other genes, its proposals are checked against the gene’s IMPC or MGI page before acceptance.
+
+```{r}
+# Valid constructs used anywhere in the data, one spelling per key
+construct_any <- clean |>
+  filter(!is.na(allele_symbol)) |>
+  mutate(construct = str_match(allele_symbol, "<([^<>]+)>")[, 2]) |>
+  filter(valid_super(construct)) |>
+  count(construct_key = make_key(construct), construct) |>
+  group_by(construct_key) |>
+  filter(n() == 1) |> # a key with two spellings is ambiguous
+  ungroup() |>
+  select(construct_key, any_construct = construct)
+prefix_candidates <- review_df |>
+  filter(field == "allele_symbol",
+         reason == "gene symbol unresolved, so the prefix can't be checked",
+         !is.na(gene_symbol)) |>
+  mutate(raw_construct = str_remove(str_extract(raw_value, "(?<=<).+"), ">$"),
+         construct_key = make_key(raw_construct)) |>
+  left_join(construct_any, by = "construct_key") |>
+  mutate(construct = if_else(valid_super(raw_construct), raw_construct, any_construct),
+         corrected_value = if_else(!is.na(construct),
+                                   paste0(gene_symbol, "<", construct, ">"), NA_character_)) |>
+  filter(!is.na(corrected_value)) |>
+  transmute(analysis_id, field = "allele_symbol", original_value = raw_value, corrected_value,
+            reason = "Gene symbol corrected; construct checked against the gene's IMPC/MGI page")
+allele_candidates <- bind_rows(allele_candidates, prefix_candidates)
+```
+
+The proposed allele corrections were displayed for review.
+
+```{r}
+allele_candidates
+```
+
+Only enter the analysis IDs whose proposed allele symbols have been verified.
+
+The three proposals were checked on 25 November 2026:
+
+| Analysis ID | Proposed allele | Evidence |
+|------------------------|------------------------|------------------------|
+| an1009831642 | Map2k2\<tm1a(EUCOMM)Wtsi\> | Same gene (MGI:1346867) has this construct elsewhere in the data; only the prefix and \< were lost |
+| an2848432878 | Cers1\<tm1b(EUCOMM)Hmgu\> | <https://www.mousephenotype.org/data/genes/MGI:2136690> |
+| an4846057252 | Tbc1d10a\<tm2a(EUCOMM)Wtsi\> | <https://www.informatics.jax.org/marker/phenotypes/MGI:2144164> |
+
+```{r}
+# Select verified allele symbol corrections 
+accepted_allele_ids <- c("an1009831642", "an2848432878", "an4846057252")
+allele_corrections <- allele_candidates |>
+  filter(analysis_id %in% accepted_allele_ids)
+```
+
+The accepted allele symbol corrections were applied and recorded in the cleaning log.
+
+```{r}
+# Apply accepted allele symbol corrections
+for (i in seq_len(nrow(allele_corrections))) {
+  id <- allele_corrections$analysis_id[i]
+  row <- match(id, clean$analysis_id)
+  if (is.na(row) || !is.na(clean$allele_symbol[row])) {
+    stop("Allele symbol row is missing or already populated")
+  }
+  log_changes(
+    id,
+    "allele_symbol",
+    allele_corrections$original_value[i],
+    allele_corrections$corrected_value[i],
+    allele_corrections$reason[i])
+  clean$allele_symbol[row] <- allele_corrections$corrected_value[i]
+}
+manual_corrections <- bind_rows(
+  manual_corrections,
+  allele_corrections)
+```
+
+## 7.4 Review and correct parameter IDs
+
+The SOP defines parameter_id as an alphanumeric string of 15 to 20 characters. The group applied that rule to the 69 unresolved IDs:
+
+1.  Allowed characters: letters, digits and single underscores. Every other character is removed, and letters are written in capitals as in all IMPC IDs ( hrwlla_csd_025_001 becomes HRWLLA_CSD_025_001).
+
+2.  No double underscores: runs of underscores are reduced to one, and underscores at either end are removed.
+
+3.  Length: the result must be 15 to 20 characters.
+
+Two further checks keep the rule consistent with Section 6.5:
+
+- The M-G-P prefix keeps its hyphens. It is the only place a hyphen is genuine: M-G-P\_ IDs appear correctly spelt in many analyses (counted below), and Section 6.5 accepts them. Without this exception, %M-G-P_007_001_013 would become MGP_007_001_013, a different ID.
+
+- The result must have the IMPC shape ( valid_pid()). An underscore inserted between digits passes the character rule but not the shape ( HRWLLA_CBC_01_0_001). Where removing one underscore gives exactly one valid ID, that ID is used.
+
+Finally, analyses with the same parameter name from the same centre must receive the same ID. Any disagreement rejects the proposals for that name and centre. The centre (the part before the first underscore) is compared ignoring punctuation, so MGP and M-G-P count as the same centre and a damaged prefix is caught. Different centres may use the same name for their own IDs (Phosphorus is HRWLLA_CBC_010_001 at one centre and ESLIM_015_001_010 at another), so those are not compared.
+
+```{r}
+# Evidence for the M-G-P exception: correctly spelt M-G-P IDs in the cleaned data
+note("Analyses with a correctly spelt M-G-P_ parameter ID: ",
+     sum(str_detect(clean$parameter_id, "^M-G-P_\\d{3}_\\d{3}_\\d{3}$"), na.rm = TRUE))
+```
+
+```{r}
+# Apply the SOP rule for parameter_id to one value
+sop_pid_rule <- function(x) {
+  map_chr(x, function(s) {
+    if (is.na(s)) return(NA_character_)
+    s <- str_to_upper(s)
+    # keep the hyphens of a genuine M-G-P prefix, wherever stray characters sit
+    mgp <- str_detect(str_remove_all(s, "[^A-Z0-9_-]"), "^M-G-P")
+    s <- str_remove_all(s, "[^A-Z0-9_]")
+    s <- str_replace_all(s, "_{2,}", "_") 
+    s <- str_remove_all(s, "^_|_$")
+    if (mgp) s <- str_replace(s, "^MGP", "M-G-P")
+    if (!valid_pid(s)) { # shape check, as in Section 6.5
+      pos <- str_locate_all(s, "_")[[1]][, 1]
+      alt <- unique(map_chr(pos, ~ paste0(str_sub(s, 1, .x - 1), str_sub(s, .x + 1))))
+      alt <- alt[valid_pid(alt)]
+      if (length(alt) != 1) return(NA_character_)
+      s <- alt
+    }
+    if (!between(nchar(s), 15, 20)) return(NA_character_) 
+    s
+  })
+}
+```
+
+The rule was applied to the unresolved parameter IDs, and the consistency check run on the results.
+
+```{r}
+parameter_candidates <- review_df |>
+  filter(field == "parameter_id") |>
+  mutate(corrected_value = sop_pid_rule(raw_value)) |>
+  mutate(centre_key = make_key(str_extract(corrected_value, "^[^_]+"))) |>
+  group_by(parameter_name, centre_key) |>
+  mutate(consistent = n_distinct(corrected_value, na.rm = TRUE) <= 1) |>
+  ungroup()
+note("Parameter IDs passing the SOP rule: ", sum(!is.na(parameter_candidates$corrected_value)),
+     " of ", nrow(parameter_candidates),
+     "; rejected by the same-name consistency check: ",
+     sum(!is.na(parameter_candidates$corrected_value) & !parameter_candidates$consistent))
+```
+
+```{r}
+parameter_candidates |>
+  select(raw_value, corrected_value, parameter_name, consistent)
+```
+
+IDs that pass the rule and the consistency check are accepted; the rule itself is the verification.
+
+```{r}
+parameter_corrections <- parameter_candidates |>
+  filter(!is.na(corrected_value), consistent) |>
+  transmute(analysis_id, field = "parameter_id", original_value = raw_value, corrected_value,
+            reason = "SOP rule: alphanumeric and single underscores, 15-20 characters, IMPC shape")
+```
+
+The accepted parameter ID corrections were applied and recorded in the cleaning log.
+
+```{r}
+# Apply accepted parameter ID corrections
+for (i in seq_len(nrow(parameter_corrections))) {
+  id <- parameter_corrections$analysis_id[i]
+  row <- match(id, clean$analysis_id)
+  if (is.na(row) || !is.na(clean$parameter_id[row])) {
+    stop("Parameter ID row is missing or already populated")
+  }
+  log_changes(
+    id,
+    "parameter_id",
+    parameter_corrections$original_value[i],
+    parameter_corrections$corrected_value[i],
+    parameter_corrections$reason[i])
+  clean$parameter_id[row] <-
+    parameter_corrections$corrected_value[i]
+}
+manual_corrections <- bind_rows(
+  manual_corrections,
+  parameter_corrections)
+```
+
+## 7.5 Review unresolved p-values
+
+Two p-values remained unresolved because they were outside the SOP range of 0–1. Their original values were retained in the unresolved-values file. These values were displayed for checking against the original CSV files rather than being automatically changed.
+
+```{r}
+# Display unresolved p-values and their source files
+unresolved_df |>
+  filter(field == "pvalue") |>
+  left_join(
+    clean |>
+      select(analysis_id, source_file),
+    by = "analysis_id") |>
+  select(
+    analysis_id,
+    source_file,
+    raw_value,
+    reason)
+```
+
+Any correction to these p-values should only be made if the original source file confirms the correct value. Otherwise, they remain missing in the cleaned dataset and recorded as unresolved.
+
+## 7.6 Save corrections and remaining unresolved values
+
+Accepted corrections were saved separately. Each corrected entry was removed from the unresolved-values list, while values that could not be corrected remained recorded.
+
+```{r}
+# Save all accepted manual corrections
+write_csv(
+  manual_corrections,
+  file.path(out_dir, "manual_corrections.csv"),
+  na = "")
+```
+
+The unresolved-values list was updated to exclude entries that had been corrected and saved as unresolved_values.csv, the file the database loads. The list before the review stays in unresolved_values_before_review.csv.
+
+```{r}
+# Remove corrected entries from the unresolved list
+unresolved_remaining <- unresolved_df |>
+  anti_join(
+    manual_corrections |>
+      select(analysis_id, field),
+    by = c("analysis_id", "field")
+  )
+# Save the remaining unresolved values: this is the file the database loads
+write_csv(
+  unresolved_remaining,
+  file.path(out_dir, "unresolved_values.csv"),
+  na = "")
+```
+
+The number of accepted corrections and remaining unresolved values was reported.
+
+```{r}
+# Report the number of accepted corrections
+note(
+  "Manual corrections applied: ",
+  nrow(manual_corrections))
+```
+
+```{r}
+# Report the number of remaining unresolved values
+note(
+  "Values still unresolved: ",
+  nrow(unresolved_remaining))
+```
+
+```{r}
+count(unresolved_remaining, field, reason)
+```
+
+## 7.7 Validate the corrected values
+
+The corrected dataset was checked to identify any remaining issues with allele symbols and parameter IDs. Missing values were also counted to assess which fields still contained unresolved information.
+
+```{r}
+# Check allele symbol gene prefixes and bracket structure
+allele_final_check <- clean |>
+  filter(!is.na(allele_symbol)) |>
+  summarise(
+    prefix_failures = sum(
+      !str_starts(
+        allele_symbol,
+        fixed(paste0(gene_symbol, "<"))),
+      na.rm = TRUE),
+    angle_bracket_failures = sum(
+      str_count(allele_symbol, fixed("<")) !=
+        str_count(allele_symbol, fixed(">")),
+      na.rm = TRUE),
+    parentheses_failures = sum(
+      str_count(allele_symbol, fixed("(")) !=
+        str_count(allele_symbol, fixed(")")),
+      na.rm = TRUE),
+    invalid_constructs = sum(
+      !valid_super(str_match(
+        allele_symbol,
+        "<([^<>]+)>")[, 2]),
+      na.rm = TRUE))
+allele_final_check
+```
+
+The parameter IDs were checked again using valid_pid().
+
+```{r}
+# Identify any invalid parameter IDs
+clean |>
+  filter(
+    !is.na(parameter_id),
+    !valid_pid(parameter_id)
+  ) |>
+  distinct(parameter_id)
+```
+
+Finally, missing values were counted in the main fields.
+
+```{r}
+# Count missing values
+clean |>
+  summarise(
+    missing_allele_symbols = sum(is.na(allele_symbol)),
+    missing_gene_symbols = sum(is.na(gene_symbol)),
+    missing_parameter_ids = sum(is.na(parameter_id)),
+    missing_pvalues = sum(is.na(pvalue)))
+```
+
+## 7.8 Final SOP validation
+
+After the cleaning steps are complete, the dataset is checked again against the SOP. These checks cover the expected formats, character lengths, permitted vocabularies and p-value range.
+
+The purpose is to identify any values that still fail the checks after cleaning.
+
+This function checks whether a value falls within a specified minimum and maximum character length. Missing values are allowed to remain missing and are not counted as length failures.
+
+```{r}
+len_between <- function(x, lo, hi) is.na(x) | between(nchar(x), lo, hi)
+# The code creates a table of final validation checks. Each check counts how many values do not meet the specified requirement
+final_checks <- tibble(
+  check = c("analysis_id = an + 10 digits",
+            "gene_accession_id length 9-11",
+            "gene_symbol length 1-13",
+            "allele prefix = gene_symbol",
+            "allele superscript in IMPC shape",
+            "strain in SOP list",
+            "life stage in SOP list",
+            "parameter_id length 15-20",
+            "parameter_name length 2-200",
+            "pvalue in [0,1]",
+            "lacZ in SOP list"),
+  failures = c(
+    sum(!str_detect(clean$analysis_id, "^an\\d{10}$")),
+    sum(!len_between(clean$gene_accession_id, 9, 11)),
+    sum(!len_between(clean$gene_symbol, 1, 13)),
+    sum(str_extract(clean$allele_symbol, "^[^<]+") != clean$gene_symbol, na.rm = TRUE),
+    sum(!valid_super(str_match(clean$allele_symbol, "<(.+)>")[, 2]) & !is.na(clean$allele_symbol)),
+    sum(!clean$strain_name %in% allowed_strain & !is.na(clean$strain_name)),
+    sum(!clean$mouse_life_stage %in% allowed_stage & !is.na(clean$mouse_life_stage)),
+    sum(!len_between(clean$parameter_id, 15, 20)),
+    sum(!len_between(clean$parameter_name, 2, 200)),
+    sum(clean$pvalue < 0 | clean$pvalue > 1, na.rm = TRUE),
+    sum(!as.matrix(clean[lacz_cols]) %in% c(allowed_lacz, NA))))
+note("\nFinal SOP checks (failures):")
+```
+
+```{r}
+final_checks
+```
+
+```{r}
+note(paste(capture.output(print(final_checks, n = Inf)), collapse = "\n"))
+```
+
+The code counts the missing values remaining in each column. These are displayed separately because a missing value is not necessarily an invalid value.
+
+Missing values are retained in the dataset rather than automatically removing the associated records. Any missing p-values will need to be excluded when creating statistical plots in the dashboard.
+
+```{r}
+remaining_missing <- colSums(is.na(clean))[colSums(is.na(clean)) > 0]
+note("Remaining missing values per column:")
+```
+
+```{r}
+remaining_missing
+```
+
+```{r}
+note(paste(capture.output(print(remaining_missing)), collapse = "\n"))
+```
+
+Missing values that remain are kept: the brief requires all data to go into the database, and the dashboard should drop missing p-values when plotting.
+
+## 7.9 Saving the cleaned analyses
+
+Once the cleaning and validation steps are complete, the cleaned dataset is saved as a CSV file. The analysis ID is placed first, followed by the other data columns. The source file information is also retained so that records can be traced back to their original files.
+
+The saved file is called impc_analysis_clean.csv and will be used in the next stage of the project when the data is imported into the MySQL database.
+
+```{r}
+write_csv(clean |> select(analysis_id, everything(), -source_file, source_file),
+          file.path(out_dir, "impc_analysis_clean.csv"), na = "")
+note("Clean analyses written: ", nrow(clean))
+```
+
+## 7.10 Saving the change log and QC report
+
+Every changed value recorded by log_changes() is saved as cleaning_log.csv (analysis ID, field, old value, new value and rule), and every message from note() as qc_report.txt. Together with unresolved_values.csv and manual_corrections.csv, they document every decision made during cleaning.
+
+```{r}
+log_df <- bind_rows(change_log)
+write_csv(log_df, file.path(out_dir, "cleaning_log.csv"), na = "NA")
+note("Total values changed (see cleaning_log.csv): ", nrow(log_df))
+```
+
+```{r}
+count(log_df, field, rule)
+```
+
+```{r}
+write_lines(qc, file.path(out_dir, "qc_report.txt"))
+```
+
+## 8. Output files
+
+| File | Contents |
+|--------------------------------|----------------------------------------|
+| impc_analysis_clean.csv | One row per analysis, cleaned |
+| unresolved_values.csv | Values still unresolved after the manual review (loaded into the database) |
+| unresolved_values_before_review.csv | Unresolved values before the manual review |
+| manual_corrections.csv | Corrections accepted in the manual review, with the evidence |
+| cleaning_log.csv | Every changed value: old, new and rule |
+| qc_report.txt | The QC messages printed while cleaning |
+
+# 9. Reference file quality checks
+
+Although any related cleaning of reference files is done in SQL and not in R (see section 2.3), a quality check was run on each reference file to review their structure and flag any issues before loading into database.
+
+## 9.1 IMPC Parameter Description File
+
+`IMPC_parameter_description.txt` file describes the phenotype parameters used in IMPC experiments. It contains 4 columns which are `impcParameterOrigId`, `name`, `description`, `parameterId`. The file contains comma-separated values. There are 5,325 records and 4 columns.
+
+```{r}
+# parameter_description file 
+parameters <- read.csv("data/reference/IMPC_parameter_description.txt",
+                       header = TRUE, strip.white = TRUE)
+head(parameters)
+dim(parameters)
+
+length(unique(parameters$parameterId))
+sum(duplicated(parameters$parameterId))
+
+sum(duplicated(parameters))
+length(unique(parameters$impcParameterOrigId))
+
+identical(
+  duplicated(parameters$impcParameterOrigId),
+  duplicated(parameters)
+)
+
+# whitespace check (raw)
+raw_params <- read.csv("data/reference/IMPC_parameter_description.txt", header = TRUE)
+sum(sapply(raw_params, function(x) sum(x != trimws(x), na.rm = TRUE)))
+```
+
+There are 5,325 records but only 3,600 unique `parameterId` values, so 1,725 rows repeat a `parameterId`. 14 rows were identified as exact duplicates of previously existing records. We also checked the impcParameterOrigId column and found 5,311 unique values out of 5,325 records. This indicates that 14 rows have repeated `impcParameterOrigId` values. Since both checks identified 14 duplicated rows, we compared the results. The output was TRUE which confirms that the repeated `impcParameterOrigId` values correspond to the exact same rows identified as complete duplicates. Therefore, after removing these 14 duplicate rows, each remaining record would have a unique `impcParameterOrigId`, while `parameterId` would still contain repeated values.
+
+In the raw parameter description file, there were 15,974 cells (every value in the `name`,`description`, and `parameterId` columns) that had a space at the start/end of the value. This is because of the comma-space (", ") delimiter in the file. These spaces were not fixed in R and will be removed in SQL.
+
+## 9.2 IMPC Procedure File
+
+The `IMPC_procedure.txt` file provides information about the procedures of phenotyping and their parameters, and also whether each parameter is mandatory. It contains 5,311 rows and 4 columns which are `name`, `description`, `isMandatory`, and `impcParameterOrigId`. This file contains comma-separated values.
+
+```{r}
+# procedure file
+procedure <- read.csv("data/reference/IMPC_procedure.txt",
+                      header = TRUE, strip.white = TRUE)
+head(procedure)
+dim(procedure) 
+
+sum(duplicated(procedure))                     
+length(unique(procedure$impcParameterOrigId))    
+table(procedure$isMandatory)
+
+# whitespace check (raw)
+raw_proc <- read.csv("data/reference/IMPC_procedure.txt", header = TRUE)
+sum(sapply(raw_proc, function(x) sum(x != trimws(x), na.rm = TRUE)))
+```
+
+There are no exact duplicate rows. The `impcParameterOrigId` column is fully unique (5,311 distinct values in 5,311 rows). The `isMandatory` field takes only two values, `FALSE` (3,442) and `TRUE` (1,869), with no missing or unexpected entries. This procedure file contains leading/trailing whitespace in 10,622 cells because of comma-space delimiter, as observed in the description file. These whitespaces were also not fixed in R and will be removed in SQL.
+
+## 9.3 Disease Information File
+
+`Disease_information.txt` file provides associations between human genes, their mouse orthologs, and human diseases from the Disease Ontology. It contains 13,912 rows. This file is tab-separated, begins with comment lines with `#` and has no header row. The column names are assigned according to the field descriptions in the comment lines (`human_gene_symbol`, `human_gene_name`,`hgnc_id`,`do_term_name`,`do_term_id`,`mouse_genotype_ids`,`mouse_gene`, and `mgi_gene_id`).
+
+```{r}
+# disease file (tab-separated, header lines start with #)
+disease <- read.delim("data/reference/Disease_information.txt",
+                      header = FALSE, sep = "\t",
+                      comment.char = "#", quote = "",
+                      strip.white = TRUE)
+colnames(disease) <- c("human_gene_symbol","human_gene_name","hgnc_id",
+                       "do_term_name","do_term_id","mouse_genotype_ids",
+                       "mouse_gene","mgi_gene_id")
+
+dim(disease)                                     
+sum(duplicated(disease))                          
+length(unique(disease$do_term_id))                
+length(unique(disease$mgi_gene_id))               
+
+# the pipe-separated genotype field: how many IDs are packed in one cell
+max(lengths(strsplit(disease$mouse_genotype_ids, "\\|"))) 
+
+# whitespace check
+sum(sapply(disease, function(x) sum(x != trimws(x), na.rm = TRUE)))  
+```
+
+There are no exact duplicate rows. The `do_term_id` column holds 5,727 distinct Disease Ontology terms and `mgi_gene_id` holds 4,992 distinct mouse genes and therefore DO terms and genes repeat across rows due to many-to-many structure. The `mouse_genotype_ids`contains maximum of 171 pipe-separated genotype identifiers in a single cell, and it will be handled in SQL.
+
+## 9.4 GO Annotation File
+
+The `bespokeTask_GO.txt` file provides information about the Gene Ontology (GO) annotations for mouse genes which are used for the bespoke task. The file has 71,086 rows and 17 columns. The file is tab-separated with no header row and therefore 17 columns are referred to according to position (V1 to V17) and their meanings are given in the `bespokeTaskInstructions_GO.txt` file.
+
+```{r}
+# GO annotation file (tab-separated, 17 columns, no header)
+go <- read.delim("data/reference/bespokeTask_GO.txt",
+                 header = FALSE, sep = "\t", quote = "",
+                 strip.white = TRUE)
+# key columns: V3 = gene symbol, V5 = GO id, V9 = aspect (P/F/C)
+
+dim(go)                                           
+sum(duplicated(go))                              
+length(unique(go$V3))                            
+length(unique(go$V5))                             
+table(go$V9)                                      
+```
+
+The file has no exact duplicate rows. It contains 2,248 distinct gene symbols and 5,876 distinct GO terms. Column V9 contains three categories which are C (22,322), F (21,053), and P (27,711), with no unexpected values.
