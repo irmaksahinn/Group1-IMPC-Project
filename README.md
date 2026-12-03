@@ -23,6 +23,12 @@ Group1-IMPC-Project/
 ├── output/                  # cleaned outputs and logs
 └── README.md
 ```
+## Data
+
+The raw IMPC analysis files are not included in this repository due to their
+size. To reproduce the cleaning pipeline, download the raw analysis files and
+place them in `data/raw/` before running `DCDM.qmd`. The reference files used
+during cleaning are provided in `data/reference/`.
 
 ## Database (SQL)
 The `database/` folder contains the SQL scripts that build and populate the MySQL database, together with the database dump (`database/dump/`).
