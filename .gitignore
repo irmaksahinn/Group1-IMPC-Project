@@ -1,0 +1,19 @@
+# Raw input data (large; kept out of the public repo)
+data/raw/
+
+# R / RStudio session files
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+
+# Quarto / knitr render output
+/*_files/
+
+# macOS system files
+.DS_Store
+__MACOSX/
+
+# Credentials - never commit
+*.cnf
+.my.cnf
